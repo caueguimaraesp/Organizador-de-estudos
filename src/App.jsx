@@ -7,35 +7,50 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs.j
 import { Badge } from '@/components/ui/badge.jsx'
 import { Progress } from '@/components/ui/progress.jsx'
 import { Separator } from '@/components/ui/separator.jsx'
-import { BookOpen, Clock, Target, TrendingUp, Plus, Trash2, Calendar, BarChart3, RotateCcw } from 'lucide-react'
+import { BookOpen, Clock, Target, TrendingUp, Plus, Trash2, Calendar, BarChart3, RotateCcw, Edit } from 'lucide-react'
 import './App.css'
 
 function App() {
+  const daysOfWeek = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo']
+
   const [studyData, setStudyData] = useState(() => {
     const savedData = localStorage.getItem('studyPlannerData')
-    return savedData ? JSON.parse(savedData) : {
-      dailyHours: 8,
-      weeklyHours: 40,
-      subjects: []
+    const initialData = savedData ? JSON.parse(savedData) : {
+      dailyHours: { 'Segunda': 0, 'Terça': 0, 'Quarta': 0, 'Quinta': 0, 'Sexta': 0, 'Sábado': 0, 'Domingo': 0 },
+      weeklyHours: 0,
+      subjects: [],
+      customSchedule: {}
     }
+
+    // Initialize customSchedule if it's not present or empty
+    if (!initialData.customSchedule || Object.keys(initialData.customSchedule).length === 0) {
+      daysOfWeek.forEach(day => {
+        initialData.customSchedule[day] = [];
+      });
+    }
+
+    return initialData;
   })
 
   const [newSubject, setNewSubject] = useState({
     name: '',
-    weight: 5,
+    difficultyWeight: 5, // Renamed from 'weight' to avoid confusion with calculated weight
+    minHoursPerWeek: 0,
+    maxHoursPerWeek: 0,
     questionsPerWeek: 0,
     knowledgeLevel: 5,
-    difficulty: 5
+    difficulty: 5,
+    priority: 5,
+    examDate: '',
+    startDate: '',
+    endDate: ''
   })
 
-  const [weeklySchedule, setWeeklySchedule] = useState({})
   const [weeklyProgress, setWeeklyProgress] = useState({})
   const [currentWeekNumber, setCurrentWeekNumber] = useState(() => {
     const savedWeek = localStorage.getItem('currentWeekNumber')
     return savedWeek ? parseInt(savedWeek) : 1
   })
-
-  const daysOfWeek = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo']
 
   // Salvar dados no localStorage
   useEffect(() => {
@@ -46,13 +61,19 @@ function App() {
     localStorage.setItem('currentWeekNumber', currentWeekNumber.toString())
   }, [currentWeekNumber])
 
+  // Calcular weeklyHours com base nas dailyHours
+  useEffect(() => {
+    const totalWeeklyHours = Object.values(studyData.dailyHours).reduce((sum, hours) => sum + hours, 0);
+    setStudyData(prev => ({ ...prev, weeklyHours: totalWeeklyHours }));
+  }, [studyData.dailyHours]);
+
   // Função para adicionar nova matéria
   const addSubject = () => {
     if (newSubject.name.trim() === '') return
 
     // O peso inicial é uma média ponderada dos inputs do usuário
     const initialWeight = Math.round(
-      (newSubject.weight + newSubject.difficulty + (11 - newSubject.knowledgeLevel)) / 3
+      (newSubject.difficultyWeight + newSubject.difficulty + (11 - newSubject.knowledgeLevel) + newSubject.priority) / 4
     )
 
     const subject = {
@@ -60,13 +81,22 @@ function App() {
       name: newSubject.name,
       initialWeight: initialWeight, // Peso original do usuário
       currentWeight: initialWeight, // Peso que será ajustado
+      minHoursPerWeek: newSubject.minHoursPerWeek,
+      maxHoursPerWeek: newSubject.maxHoursPerWeek,
       questionsPerWeek: newSubject.questionsPerWeek,
       knowledgeLevel: newSubject.knowledgeLevel,
       difficulty: newSubject.difficulty,
+      priority: newSubject.priority,
+      examDate: newSubject.examDate,
+      startDate: newSubject.startDate,
+      endDate: newSubject.endDate,
       hoursStudied: 0,
       questionsDone: 0,
+      questionsCorrect: 0,
       lastWeekHoursStudied: 0,
-      lastWeekQuestionsDone: 0
+      lastWeekQuestionsDone: 0,
+      lastWeekQuestionsCorrect: 0,
+      revisions: [] // Para revisões espaçadas
     }
 
     setStudyData(prev => ({
@@ -76,10 +106,16 @@ function App() {
 
     setNewSubject({
       name: '',
-      weight: 5,
+      difficultyWeight: 5,
+      minHoursPerWeek: 0,
+      maxHoursPerWeek: 0,
       questionsPerWeek: 0,
       knowledgeLevel: 5,
-      difficulty: 5
+      difficulty: 5,
+      priority: 5,
+      examDate: '',
+      startDate: '',
+      endDate: ''
     })
   }
 
@@ -91,68 +127,8 @@ function App() {
     }))
   }
 
-  // Função para calcular distribuição de horas com base no currentWeight
-  const calculateHourDistribution = () => {
-    if (studyData.subjects.length === 0) return {}
-
-    const totalCurrentWeight = studyData.subjects.reduce((sum, subject) => sum + subject.currentWeight, 0)
-    if (totalCurrentWeight === 0) return {}
-
-    const distribution = {}
-
-    studyData.subjects.forEach(subject => {
-      const percentage = subject.currentWeight / totalCurrentWeight
-      const hoursPerWeek = Math.round((studyData.weeklyHours * percentage) * 10) / 10
-      distribution[subject.id] = hoursPerWeek
-    })
-
-    return distribution
-  }
-
-  // Função para gerar cronograma semanal
-  const generateWeeklySchedule = () => {
-    const distribution = calculateHourDistribution()
-    const schedule = {}
-
-    daysOfWeek.forEach(day => {
-      schedule[day] = []
-    })
-
-    // Distribuir as horas por matéria uniformemente pelos dias
-    Object.entries(distribution).forEach(([subjectId, totalHours]) => {
-      const subject = studyData.subjects.find(s => s.id === parseInt(subjectId))
-      if (!subject) return
-
-      const hoursPerDayPerSubject = totalHours / 7
-
-      daysOfWeek.forEach(day => {
-        if (hoursPerDayPerSubject > 0.1) { // Só adiciona se for mais que 6 minutos
-          schedule[day].push({
-            subject: subject.name,
-            hours: Math.round(hoursPerDayPerSubject * 10) / 10,
-            subjectId: subject.id
-          })
-        }
-      })
-    })
-
-    // Ajustar para que a soma das horas por dia não exceda dailyHours
-    daysOfWeek.forEach(day => {
-      let totalHoursToday = schedule[day].reduce((sum, session) => sum + session.hours, 0)
-      if (totalHoursToday > studyData.dailyHours) {
-        const ratio = studyData.dailyHours / totalHoursToday
-        schedule[day] = schedule[day].map(session => ({
-          ...session,
-          hours: Math.round((session.hours * ratio) * 10) / 10
-        }))
-      }
-    })
-
-    setWeeklySchedule(schedule)
-  }
-
   // Função para registrar horas estudadas e questões feitas
-  const logStudyHours = (subjectId, hours, questions) => {
+  const logStudyProgress = (subjectId, hours, questions, correct) => {
     setStudyData(prev => ({
       ...prev,
       subjects: prev.subjects.map(subject =>
@@ -160,7 +136,8 @@ function App() {
           ? {
               ...subject,
               hoursStudied: (subject.hoursStudied || 0) + hours,
-              questionsDone: (subject.questionsDone || 0) + questions
+              questionsDone: (subject.questionsDone || 0) + questions,
+              questionsCorrect: (subject.questionsCorrect || 0) + correct
             }
           : subject
       )
@@ -169,41 +146,59 @@ function App() {
 
   // Função para calcular progresso semanal
   const calculateWeeklyProgress = () => {
-    const distribution = calculateHourDistribution()
     const progress = {}
     let totalAchievedHours = 0
     let totalTargetHours = 0
     let totalAchievedQuestions = 0
     let totalTargetQuestions = 0
+    let totalAchievedCorrectQuestions = 0;
+
+    // Calculate target hours from custom schedule
+    let totalScheduledHours = 0;
+    Object.values(studyData.customSchedule).forEach(daySchedule => {
+      daySchedule.forEach(block => {
+        totalScheduledHours += block.hours;
+      });
+    });
 
     studyData.subjects.forEach(subject => {
-      const targetHours = distribution[subject.id] || 0
+      // Target hours for a subject are now based on the custom schedule
+      const targetHours = Object.values(studyData.customSchedule).reduce((sum, daySchedule) => {
+        return sum + daySchedule.filter(block => block.subjectId === subject.id).reduce((subSum, block) => subSum + block.hours, 0);
+      }, 0);
+
       const studiedHours = subject.hoursStudied || 0
       const targetQuestions = subject.questionsPerWeek || 0
       const doneQuestions = subject.questionsDone || 0
+      const correctQuestions = subject.questionsCorrect || 0;
 
       totalAchievedHours += studiedHours
       totalTargetHours += targetHours
       totalAchievedQuestions += doneQuestions
       totalTargetQuestions += targetQuestions
+      totalAchievedCorrectQuestions += correctQuestions;
 
       progress[subject.id] = {
         hoursProgress: targetHours > 0 ? Math.round((studiedHours / targetHours) * 100) : 0,
         questionsProgress: targetQuestions > 0 ? Math.round((doneQuestions / targetQuestions) * 100) : 0,
+        correctQuestionsRate: doneQuestions > 0 ? Math.round((correctQuestions / doneQuestions) * 100) : 0,
         targetHours,
         studiedHours,
         targetQuestions,
-        doneQuestions
+        doneQuestions,
+        correctQuestions
       }
     })
 
     progress.overall = {
       hoursProgress: totalTargetHours > 0 ? Math.round((totalAchievedHours / totalTargetHours) * 100) : 0,
       questionsProgress: totalTargetQuestions > 0 ? Math.round((totalAchievedQuestions / totalTargetQuestions) * 100) : 0,
+      correctQuestionsRate: totalAchievedQuestions > 0 ? Math.round((totalAchievedCorrectQuestions / totalAchievedQuestions) * 100) : 0,
       totalAchievedHours,
       totalTargetHours,
       totalAchievedQuestions,
-      totalTargetQuestions
+      totalTargetQuestions,
+      totalAchievedCorrectQuestions
     }
 
     setWeeklyProgress(progress)
@@ -211,6 +206,10 @@ function App() {
 
   // Função para avançar para a próxima semana e reajustar pesos
   const advanceWeek = () => {
+    const today = new Date();
+    const nextWeek = new Date(today);
+    nextWeek.setDate(today.getDate() + 7);
+
     setStudyData(prev => ({
       ...prev,
       subjects: prev.subjects.map(subject => {
@@ -237,20 +236,48 @@ function App() {
           } else if (progress.questionsProgress > 90) {
             newWeight = Math.max(1, newWeight - 1)
           }
+
+          // Ajuste baseado na taxa de acertos
+          if (progress.correctQuestionsRate < 70) {
+            newWeight = Math.min(10, newWeight + 1);
+          } else if (progress.correctQuestionsRate > 90) {
+            newWeight = Math.max(1, newWeight - 1);
+          }
         }
 
-        // Garantir que o peso não se afaste muito do peso inicial
-        // newWeight = Math.max(1, Math.min(10, newWeight)); // Já garantido pelos Math.min/max acima
-        // Poderíamos adicionar uma lógica para puxar o peso de volta ao initialWeight gradualmente
-        // Ex: newWeight = Math.round((newWeight * 0.8 + subject.initialWeight * 0.2));
+        // Ajuste baseado na prioridade (se houver prova próxima)
+        if (subject.examDate) {
+          const examDate = new Date(subject.examDate);
+          const diffTime = Math.abs(examDate - nextWeek);
+          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          if (diffDays <= 30 && progress.hoursProgress < 100) { // Se a prova está próxima e o estudo não está em dia
+            newWeight = Math.min(10, newWeight + 2); // Aumenta mais o peso
+          }
+        }
+
+        // Adicionar revisões espaçadas
+        const newRevisions = [...subject.revisions];
+        // Adiciona revisão para 1 dia depois (próxima semana)
+        newRevisions.push({ type: '1-day', date: nextWeek.toISOString().split('T')[0], done: false });
+        // Adiciona revisão para 7 dias depois (duas semanas à frente)
+        const sevenDaysLater = new Date(nextWeek);
+        sevenDaysLater.setDate(nextWeek.getDate() + 7);
+        newRevisions.push({ type: '7-day', date: sevenDaysLater.toISOString().split('T')[0], done: false });
+        // Adiciona revisão para 30 dias depois (cinco semanas à frente)
+        const thirtyDaysLater = new Date(nextWeek);
+        thirtyDaysLater.setDate(nextWeek.getDate() + 30);
+        newRevisions.push({ type: '30-day', date: thirtyDaysLater.toISOString().split('T')[0], done: false });
 
         return {
           ...subject,
           currentWeight: newWeight,
           lastWeekHoursStudied: subject.hoursStudied,
           lastWeekQuestionsDone: subject.questionsDone,
+          lastWeekQuestionsCorrect: subject.questionsCorrect,
           hoursStudied: 0, // Resetar para a próxima semana
-          questionsDone: 0  // Resetar para a próxima semana
+          questionsDone: 0,  // Resetar para a próxima semana
+          questionsCorrect: 0, // Resetar para a próxima semana
+          revisions: newRevisions
         }
       })
     }))
@@ -259,12 +286,8 @@ function App() {
 
   // Efeitos para recalcular quando dados mudam
   useEffect(() => {
-    generateWeeklySchedule()
-  }, [studyData.subjects, studyData.dailyHours, studyData.weeklyHours])
-
-  useEffect(() => {
     calculateWeeklyProgress()
-  }, [studyData.subjects])
+  }, [studyData.subjects, studyData.customSchedule])
 
   const getWeightColor = (weight) => {
     if (weight <= 3) return 'bg-green-500' // Maior domínio
@@ -277,6 +300,43 @@ function App() {
     if (progress >= 60) return 'bg-yellow-500'
     return 'bg-red-500'
   }
+
+  const getHourBlockColor = (subjectId) => {
+    const subject = studyData.subjects.find(s => s.id === subjectId);
+    if (!subject) return 'bg-gray-200';
+    const progress = weeklyProgress[subject.id];
+    if (!progress) return 'bg-gray-200';
+
+    if (progress.hoursProgress >= 80) return 'bg-green-300';
+    if (progress.hoursProgress >= 60) return 'bg-yellow-300';
+    return 'bg-red-300';
+  }
+
+  const handleScheduleBlockChange = (day, blockIndex, field, value) => {
+    setStudyData(prev => {
+      const newCustomSchedule = { ...prev.customSchedule };
+      const newDaySchedule = [...newCustomSchedule[day]];
+      newDaySchedule[blockIndex] = { ...newDaySchedule[blockIndex], [field]: value };
+      newCustomSchedule[day] = newDaySchedule;
+      return { ...prev, customSchedule: newCustomSchedule };
+    });
+  };
+
+  const addScheduleBlock = (day) => {
+    setStudyData(prev => {
+      const newCustomSchedule = { ...prev.customSchedule };
+      newCustomSchedule[day] = [...newCustomSchedule[day], { subjectId: '', hours: 0.5 }];
+      return { ...prev, customSchedule: newCustomSchedule };
+    });
+  };
+
+  const removeScheduleBlock = (day, blockIndex) => {
+    setStudyData(prev => {
+      const newCustomSchedule = { ...prev.customSchedule };
+      newCustomSchedule[day] = newCustomSchedule[day].filter((_, i) => i !== blockIndex);
+      return { ...prev, customSchedule: newCustomSchedule };
+    });
+  };
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4">
@@ -312,43 +372,40 @@ function App() {
 
           <TabsContent value="config" className="space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Configurações Gerais */}
+              {/* Configurações de Horas Diárias */}
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <Clock className="w-5 h-5 text-blue-600" />
-                    Configurações de Tempo
+                    Horas de Estudo por Dia
                   </CardTitle>
                   <CardDescription>
-                    Defina suas metas de estudo diárias e semanais
+                    Defina quantas horas você pretende estudar em cada dia da semana.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div>
-                    <Label htmlFor="dailyHours">Horas diárias de estudo</Label>
-                    <Input
-                      id="dailyHours"
-                      type="number"
-                      value={studyData.dailyHours}
-                      onChange={(e) => setStudyData(prev => ({
-                        ...prev,
-                        dailyHours: parseFloat(e.target.value) || 0
-                      }))}
-                      className="mt-1"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="weeklyHours">Horas semanais de estudo</Label>
-                    <Input
-                      id="weeklyHours"
-                      type="number"
-                      value={studyData.weeklyHours}
-                      onChange={(e) => setStudyData(prev => ({
-                        ...prev,
-                        weeklyHours: parseFloat(e.target.value) || 0
-                      }))}
-                      className="mt-1"
-                    />
+                  {daysOfWeek.map(day => (
+                    <div key={day}>
+                      <Label htmlFor={`dailyHours-${day}`}>Horas para {day}</Label>
+                      <Input
+                        id={`dailyHours-${day}`}
+                        type="number"
+                        step="0.5"
+                        value={studyData.dailyHours[day]}
+                        onChange={(e) => setStudyData(prev => ({
+                          ...prev,
+                          dailyHours: {
+                            ...prev.dailyHours,
+                            [day]: parseFloat(e.target.value) || 0
+                          }
+                        }))}
+                        className="mt-1"
+                      />
+                    </div>
+                  ))}
+                  <div className="mt-4">
+                    <Label>Total de Horas Semanais Disponíveis</Label>
+                    <Input type="number" value={studyData.weeklyHours} readOnly className="mt-1 bg-gray-100" />
                   </div>
                 </CardContent>
               </Card>
@@ -365,65 +422,107 @@ function App() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div>
-                    <Label htmlFor="subjectName">Nome da matéria</Label>
-                    <Input
-                      id="subjectName"
-                      value={newSubject.name}
-                      onChange={(e) => setNewSubject(prev => ({
-                        ...prev,
-                        name: e.target.value
-                      }))}
-                      placeholder="Ex: Matemática, História..."
-                      className="mt-1"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-2">
                     <div>
-                      <Label htmlFor="knowledgeLevel">Nível de conhecimento (1-10)</Label>
+                      <Label htmlFor="subjectName">Nome da Matéria</Label>
+                      <Input
+                        id="subjectName"
+                        value={newSubject.name}
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, name: e.target.value }))}
+                        placeholder="Ex: Matemática, Português"
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="knowledgeLevel">Nível de Conhecimento (1=Domino, 10=Não sei nada)</Label>
                       <Input
                         id="knowledgeLevel"
                         type="number"
                         min="1"
                         max="10"
                         value={newSubject.knowledgeLevel}
-                        onChange={(e) => setNewSubject(prev => ({
-                          ...prev,
-                          knowledgeLevel: parseInt(e.target.value) || 5
-                        }))}
-                        className="mt-1"
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, knowledgeLevel: parseInt(e.target.value) || 1 }))}
                       />
                     </div>
                     <div>
-                      <Label htmlFor="difficulty">Dificuldade (1-10)</Label>
+                      <Label htmlFor="difficulty">Dificuldade da Matéria (1=Fácil, 10=Difícil)</Label>
                       <Input
                         id="difficulty"
                         type="number"
                         min="1"
                         max="10"
                         value={newSubject.difficulty}
-                        onChange={(e) => setNewSubject(prev => ({
-                          ...prev,
-                          difficulty: parseInt(e.target.value) || 5
-                        }))}
-                        className="mt-1"
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, difficulty: parseInt(e.target.value) || 1 }))}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="minHoursPerWeek">Tempo Mínimo por Semana (horas)</Label>
+                      <Input
+                        id="minHoursPerWeek"
+                        type="number"
+                        step="0.5"
+                        value={newSubject.minHoursPerWeek}
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, minHoursPerWeek: parseFloat(e.target.value) || 0 }))}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="maxHoursPerWeek">Tempo Máximo por Semana (horas)</Label>
+                      <Input
+                        id="maxHoursPerWeek"
+                        type="number"
+                        step="0.5"
+                        value={newSubject.maxHoursPerWeek}
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, maxHoursPerWeek: parseFloat(e.target.value) || 0 }))}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="questionsPerWeek">Meta de Questões por Semana</Label>
+                      <Input
+                        id="questionsPerWeek"
+                        type="number"
+                        value={newSubject.questionsPerWeek}
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, questionsPerWeek: parseInt(e.target.value) || 0 }))}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="priority">Prioridade (1=Baixa, 10=Alta)</Label>
+                      <Input
+                        id="priority"
+                        type="number"
+                        min="1"
+                        max="10"
+                        value={newSubject.priority}
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, priority: parseInt(e.target.value) || 1 }))}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="examDate">Data da Prova (Opcional)</Label>
+                      <Input
+                        id="examDate"
+                        type="date"
+                        value={newSubject.examDate}
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, examDate: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="startDate">Data de Início do Estudo</Label>
+                      <Input
+                        id="startDate"
+                        type="date"
+                        value={newSubject.startDate}
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, startDate: e.target.value }))}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="endDate">Data de Fim do Estudo</Label>
+                      <Input
+                        id="endDate"
+                        type="date"
+                        value={newSubject.endDate}
+                        onChange={(e) => setNewSubject(prev => ({ ...prev, endDate: e.target.value }))}
                       />
                     </div>
                   </div>
-                  <div>
-                    <Label htmlFor="questionsPerWeek">Questões por semana</Label>
-                    <Input
-                      id="questionsPerWeek"
-                      type="number"
-                      value={newSubject.questionsPerWeek}
-                      onChange={(e) => setNewSubject(prev => ({
-                        ...prev,
-                        questionsPerWeek: parseInt(e.target.value) || 0
-                      }))}
-                      className="mt-1"
-                    />
-                  </div>
-                  <Button onClick={addSubject} className="w-full">
+                  <Button onClick={addSubject} className="w-full mt-4">
                     <Plus className="w-4 h-4 mr-2" />
                     Adicionar Matéria
                   </Button>
@@ -443,25 +542,28 @@ function App() {
                 <CardContent>
                   <div className="space-y-3">
                     {studyData.subjects.map((subject) => (
-                      <div key={subject.id} className="flex items-center justify-between p-4 border rounded-lg">
-                        <div className="flex items-center gap-4">
-                          <div>
-                            <h3 className="font-semibold">{subject.name}</h3>
-                            <p className="text-sm text-gray-600">
-                              Conhecimento: {subject.knowledgeLevel}/10 | Dificuldade: {subject.difficulty}/10
-                            </p>
-                          </div>
-                          <Badge className={`${getWeightColor(subject.currentWeight)} text-white`}>
+                      <div key={subject.id} className="flex items-center justify-between p-3 border rounded-md bg-gray-50">
+                        <div>
+                          <h3 className="font-semibold text-lg">{subject.name}</h3>
+                          <p className="text-sm text-gray-600">
+                            Conhecimento: {subject.knowledgeLevel}/10 | Dificuldade: {subject.difficulty}/10
+                          </p>
+                          <p className="text-sm text-gray-600">
+                            Min: {subject.minHoursPerWeek}h | Max: {subject.maxHoursPerWeek}h | Questões: {subject.questionsPerWeek}
+                          </p>
+                          <p className="text-sm text-gray-600">
+                            Prioridade: {subject.priority}/10
+                            {subject.examDate && ` | Prova: ${new Date(subject.examDate).toLocaleDateString()}`}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Badge className={getWeightColor(subject.currentWeight)}>
                             Peso Atual: {subject.currentWeight}
                           </Badge>
+                          <Button variant="ghost" size="icon" onClick={() => removeSubject(subject.id)}>
+                            <Trash2 className="w-4 h-4 text-red-500" />
+                          </Button>
                         </div>
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          onClick={() => removeSubject(subject.id)}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </Button>
                       </div>
                     ))}
                   </div>
@@ -471,47 +573,58 @@ function App() {
           </TabsContent>
 
           <TabsContent value="schedule" className="space-y-6">
-            {Object.keys(weeklySchedule).length > 0 ? (
-              <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-4">
-                {daysOfWeek.map((day) => (
-                  <Card key={day}>
-                    <CardHeader>
-                      <CardTitle className="text-lg">{day}</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      {weeklySchedule[day]?.length > 0 ? (
-                        <div className="space-y-2">
-                          {weeklySchedule[day].map((session, index) => (
-                            <div key={index} className="p-3 bg-blue-50 rounded-lg">
-                              <div className="flex justify-between items-center">
-                                <span className="font-medium">{session.subject}</span>
-                                <Badge variant="secondary">
-                                  {session.hours}h
-                                </Badge>
-                              </div>
-                            </div>
-                          ))}
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Calendar className="w-5 h-5 text-blue-600" />
+                  Cronograma Semanal
+                </CardTitle>
+                <CardDescription>
+                  Edite seu cronograma de estudos para cada dia da semana em blocos de 30 minutos.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {daysOfWeek.map(day => (
+                  <div key={day} className="border p-4 rounded-md bg-gray-50">
+                    <h4 className="font-semibold text-lg mb-2">{day} ({studyData.dailyHours[day]}h disponíveis)</h4>
+                    <div className="space-y-2">
+                      {studyData.customSchedule[day].map((block, blockIndex) => (
+                        <div key={blockIndex} className="flex items-center gap-2">
+                          <select
+                            value={block.subjectId}
+                            onChange={(e) => handleScheduleBlockChange(day, blockIndex, 'subjectId', parseInt(e.target.value))}
+                            className="flex-grow p-2 border rounded-md"
+                          >
+                            <option value="">Selecionar Matéria</option>
+                            {studyData.subjects.map(subject => (
+                              <option key={subject.id} value={subject.id}>
+                                {subject.name}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={block.hours}
+                            onChange={(e) => handleScheduleBlockChange(day, blockIndex, 'hours', parseFloat(e.target.value))}
+                            className="p-2 border rounded-md"
+                          >
+                            {[0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10].map(h => (
+                              <option key={h} value={h}>{h}h</option>
+                            ))}
+                          </select>
+                          <Button variant="ghost" size="icon" onClick={() => removeScheduleBlock(day, blockIndex)}>
+                            <Trash2 className="w-4 h-4 text-red-500" />
+                          </Button>
                         </div>
-                      ) : (
-                        <p className="text-gray-500 text-center py-4">Nenhum estudo programado</p>
-                      )}
-                    </CardContent>
-                  </Card>
+                      ))}
+                      <Button onClick={() => addScheduleBlock(day)} className="w-full mt-2">
+                        <Plus className="w-4 h-4 mr-2" />
+                        Adicionar Bloco
+                      </Button>
+                    </div>
+                  </div>
                 ))}
-              </div>
-            ) : (
-              <Card>
-                <CardContent className="text-center py-12">
-                  <Calendar className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-                  <h3 className="text-lg font-semibold text-gray-600 mb-2">
-                    Nenhum cronograma gerado
-                  </h3>
-                  <p className="text-gray-500">
-                    Adicione matérias na aba de configuração para gerar seu cronograma semanal
-                  </p>
-                </CardContent>
-              </Card>
-            )}
+              </CardContent>
+            </Card>
           </TabsContent>
 
           <TabsContent value="progress" className="space-y-6">
@@ -527,6 +640,9 @@ function App() {
                         </Badge>
                         <Badge className={getProgressColor(weeklyProgress.overall?.questionsProgress)}>
                           {weeklyProgress.overall?.questionsProgress || 0}% questões
+                        </Badge>
+                        <Badge className={getProgressColor(weeklyProgress.overall?.correctQuestionsRate)}>
+                          {weeklyProgress.overall?.correctQuestionsRate || 0}% acertos
                         </Badge>
                       </div>
                     </CardTitle>
@@ -548,6 +664,13 @@ function App() {
                         <span>{weeklyProgress.overall?.totalAchievedQuestions || 0} / {weeklyProgress.overall?.totalTargetQuestions || 0}</span>
                       </div>
                       <Progress value={weeklyProgress.overall?.questionsProgress || 0} className="h-2" />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-sm mb-2">
+                        <span>Questões corretas</span>
+                        <span>{weeklyProgress.overall?.totalAchievedCorrectQuestions || 0} / {weeklyProgress.overall?.totalAchievedQuestions || 0}</span>
+                      </div>
+                      <Progress value={weeklyProgress.overall?.correctQuestionsRate || 0} className="h-2" />
                     </div>
                     <Separator />
                     <Button onClick={advanceWeek} className="w-full bg-blue-600 hover:bg-blue-700 text-white">
@@ -571,6 +694,9 @@ function App() {
                             <Badge className={getProgressColor(progress.questionsProgress)}>
                               {progress.questionsProgress || 0}% questões
                             </Badge>
+                            <Badge className={getProgressColor(progress.correctQuestionsRate)}>
+                              {progress.correctQuestionsRate || 0}% acertos
+                            </Badge>
                           </div>
                         </CardTitle>
                       </CardHeader>
@@ -589,10 +715,17 @@ function App() {
                           </div>
                           <Progress value={progress.questionsProgress || 0} className="h-2" />
                         </div>
+                        <div>
+                          <div className="flex justify-between text-sm mb-2">
+                            <span>Questões corretas</span>
+                            <span>{progress.correctQuestions || 0} / {progress.doneQuestions || 0}</span>
+                          </div>
+                          <Progress value={progress.correctQuestionsRate || 0} className="h-2" />
+                        </div>
                         <Separator />
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-3 gap-4">
                           <div>
-                            <Label htmlFor={`hours-${subject.id}`}>Registrar horas estudadas</Label>
+                            <Label htmlFor={`hours-${subject.id}`}>Horas estudadas</Label>
                             <Input
                               id={`hours-${subject.id}`}
                               type="number"
@@ -602,16 +735,19 @@ function App() {
                                 if (e.key === 'Enter') {
                                   const hours = parseFloat(e.target.value) || 0
                                   const questionsInput = document.getElementById(`questions-${subject.id}`)
+                                  const correctInput = document.getElementById(`correct-${subject.id}`)
                                   const questions = parseInt(questionsInput.value) || 0
-                                  logStudyHours(subject.id, hours, questions)
+                                  const correct = parseInt(correctInput.value) || 0
+                                  logStudyProgress(subject.id, hours, questions, correct)
                                   e.target.value = ''
                                   questionsInput.value = ''
+                                  correctInput.value = ''
                                 }
                               }}
                             />
                           </div>
                           <div>
-                            <Label htmlFor={`questions-${subject.id}`}>Registrar questões feitas</Label>
+                            <Label htmlFor={`questions-${subject.id}`}>Questões feitas</Label>
                             <Input
                               id={`questions-${subject.id}`}
                               type="number"
@@ -619,11 +755,35 @@ function App() {
                               onKeyPress={(e) => {
                                 if (e.key === 'Enter') {
                                   const hoursInput = document.getElementById(`hours-${subject.id}`)
+                                  const correctInput = document.getElementById(`correct-${subject.id}`)
                                   const hours = parseFloat(hoursInput.value) || 0
                                   const questions = parseInt(e.target.value) || 0
-                                  logStudyHours(subject.id, hours, questions)
+                                  const correct = parseInt(correctInput.value) || 0
+                                  logStudyProgress(subject.id, hours, questions, correct)
                                   e.target.value = ''
                                   hoursInput.value = ''
+                                  correctInput.value = ''
+                                }
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <Label htmlFor={`correct-${subject.id}`}>Questões corretas</Label>
+                            <Input
+                              id={`correct-${subject.id}`}
+                              type="number"
+                              placeholder="0"
+                              onKeyPress={(e) => {
+                                if (e.key === 'Enter') {
+                                  const hoursInput = document.getElementById(`hours-${subject.id}`)
+                                  const questionsInput = document.getElementById(`questions-${subject.id}`)
+                                  const hours = parseFloat(hoursInput.value) || 0
+                                  const questions = parseInt(questionsInput.value) || 0
+                                  const correct = parseInt(e.target.value) || 0
+                                  logStudyProgress(subject.id, hours, questions, correct)
+                                  e.target.value = ''
+                                  hoursInput.value = ''
+                                  questionsInput.value = ''
                                 }
                               }}
                             />
@@ -683,26 +843,60 @@ function App() {
 
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-lg">Distribuição de Tempo (Próxima Semana)</CardTitle>
+                  <CardTitle className="text-lg">Feedback e Sugestões</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <div className="space-y-2">
-                    {Object.entries(calculateHourDistribution()).map(([subjectId, hours]) => {
-                      const subject = studyData.subjects.find(s => s.id === parseInt(subjectId))
-                      return (
-                        <div key={subjectId} className="flex justify-between">
-                          <span className="truncate">{subject?.name}</span>
-                          <span className="font-semibold">{hours}h</span>
+                  <div className="space-y-2 text-sm text-gray-700">
+                    {studyData.subjects.map(subject => {
+                      const progress = weeklyProgress[subject.id] || {};
+                      const targetHours = Object.values(studyData.customSchedule).reduce((sum, daySchedule) => {
+                        return sum + daySchedule.filter(block => block.subjectId === subject.id).reduce((subSum, block) => subSum + block.hours, 0);
+                      }, 0);
+
+                      let feedback = [];
+
+                      if (progress.studiedHours < targetHours * 0.7) {
+                        feedback.push(`Atenção em ${subject.name}: Você estudou apenas ${progress.studiedHours}h de ${targetHours}h planejadas. Considere dedicar mais tempo.`);
+                      }
+                      if (subject.questionsPerWeek > 0 && progress.questionsProgress < 70) {
+                        feedback.push(`Atenção em ${subject.name}: Você fez apenas ${progress.questionsProgress}% das questões. Pratique mais!`);
+                      }
+                      if (subject.questionsDone > 0 && progress.correctQuestionsRate < 70) {
+                        feedback.push(`Atenção em ${subject.name}: Sua taxa de acertos (${progress.correctQuestionsRate}%) está baixa. Revise o conteúdo.`);
+                      }
+                      if (subject.examDate) {
+                        const examDate = new Date(subject.examDate);
+                        const today = new Date();
+                        const diffTime = Math.abs(examDate - today);
+                        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+                        if (diffDays <= 30) {
+                          feedback.push(`ALERTA: Prova de ${subject.name} em ${diffDays} dias! Priorize a revisão.`);
+                        }
+                      }
+
+                      return feedback.length > 0 ? (
+                        <div key={subject.id} className="border-l-4 border-yellow-500 pl-2">
+                          {feedback.map((msg, i) => <p key={i}>{msg}</p>)}
                         </div>
-                      )
+                      ) : null;
                     })}
+                    {studyData.subjects.length === 0 && <p>Adicione matérias e registre seu progresso para receber feedback.</p>}
+                    {studyData.subjects.length > 0 && studyData.subjects.every(s => {
+                      const progress = weeklyProgress[s.id] || {};
+                      const targetHours = Object.values(studyData.customSchedule).reduce((sum, daySchedule) => {
+                        return sum + daySchedule.filter(block => block.subjectId === s.id).reduce((subSum, block) => subSum + block.hours, 0);
+                      }, 0);
+                      return progress.studiedHours >= targetHours * 0.7 &&
+                             (s.questionsPerWeek === 0 || progress.questionsProgress >= 70) &&
+                             (s.questionsDone === 0 || progress.correctQuestionsRate >= 70);
+                    }) && <p>Parabéns! Você está no caminho certo. Continue assim!</p>}
                   </div>
                 </CardContent>
               </Card>
 
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-lg">Meta de Questões</CardTitle>
+                  <CardTitle className="text-lg">Metas de Questões</CardTitle>
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-2">
@@ -724,10 +918,91 @@ function App() {
                         {weeklyProgress.overall?.questionsProgress || 0}%
                       </span>
                     </div>
+                    <div className="flex justify-between">
+                      <span>% Acertos:</span>
+                      <span className="font-semibold">
+                        {weeklyProgress.overall?.correctQuestionsRate || 0}%
+                      </span>
+                    </div>
                   </div>
                 </CardContent>
               </Card>
             </div>
+
+            {/* Heatmap for hours studied vs planned (simplified for now) */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-lg">Mapa de Calor de Horas (Planejado vs. Realizado)</CardTitle>
+                <CardDescription>Verde: Acima/No alvo, Amarelo: Próximo, Vermelho: Abaixo</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="grid grid-cols-7 gap-2 text-center">
+                  {daysOfWeek.map(day => (
+                    <div key={day} className="font-semibold text-sm">{day.substring(0, 3)}</div>
+                  ))}
+                  {daysOfWeek.map(day => {
+                    const scheduledHours = studyData.dailyHours[day];
+                    const actualHours = studyData.subjects.reduce((sum, subject) => {
+                      return sum + (subject.lastWeekHoursStudied || 0);
+                    }, 0); // This needs to be more granular per day, but for now, total
+
+                    // This is a simplification. A real heatmap would track daily actual hours.
+                    // For now, it compares total daily capacity vs overall weekly progress.
+                    const dailyProgressRatio = studyData.weeklyHours > 0 ? (weeklyProgress.overall?.totalAchievedHours || 0) / studyData.weeklyHours : 0;
+                    let bgColor = 'bg-gray-200';
+                    if (dailyProgressRatio >= 0.9) bgColor = 'bg-green-400';
+                    else if (dailyProgressRatio >= 0.6) bgColor = 'bg-yellow-400';
+                    else if (dailyProgressRatio > 0) bgColor = 'bg-red-400';
+
+                    return (
+                      <div key={day} className={`h-10 flex items-center justify-center rounded-md ${bgColor}`}>
+                        {scheduledHours}h
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="text-sm text-gray-500 mt-4">
+                  Nota: O mapa de calor atual mostra as horas diárias planejadas. Para um mapa de calor mais preciso,
+                  seria necessário registrar as horas estudadas por dia, por matéria.
+                </p>
+              </CardContent>
+            </Card>
+
+            {/* Revisões Pendentes */}
+            {studyData.subjects.some(s => s.revisions.length > 0) && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-lg">Revisões Pendentes</CardTitle>
+                  <CardDescription>Revisões espaçadas agendadas para suas matérias.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="space-y-2">
+                    {studyData.subjects.map(subject => (
+                      subject.revisions.filter(rev => !rev.done).map((revision, index) => (
+                        <div key={`${subject.id}-${index}`} className="flex items-center justify-between p-2 border rounded-md bg-blue-50">
+                          <span>
+                            {subject.name} - Revisão de {revision.type} ({new Date(revision.date).toLocaleDateString()})
+                          </span>
+                          <Button variant="outline" size="sm" onClick={() => {
+                            setStudyData(prev => ({
+                              ...prev,
+                              subjects: prev.subjects.map(s =>
+                                s.id === subject.id
+                                  ? { ...s, revisions: s.revisions.map(r => r === revision ? { ...r, done: true } : r) }
+                                  : s
+                              )
+                            }))
+                          }}>
+                            Marcar como feita
+                          </Button>
+                        </div>
+                      ))
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
           </TabsContent>
         </Tabs>
       </div>
@@ -736,3 +1011,4 @@ function App() {
 }
 
 export default App
+
