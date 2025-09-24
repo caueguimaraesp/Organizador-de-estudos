@@ -69,7 +69,22 @@ function App() {
 
   // Função para adicionar nova matéria
   const addSubject = () => {
-    if (newSubject.name.trim() === '') return
+    if (newSubject.name.trim() === '') {
+      alert('Por favor, insira o nome da matéria!')
+      return
+    }
+
+    // Validar se já existe uma matéria com o mesmo nome
+    if (studyData.subjects.some(subject => subject.name.toLowerCase() === newSubject.name.trim().toLowerCase())) {
+      alert('Já existe uma matéria com este nome!')
+      return
+    }
+
+    // Validar horas mínimas e máximas
+    if (newSubject.minHoursPerWeek > newSubject.maxHoursPerWeek && newSubject.maxHoursPerWeek > 0) {
+      alert('As horas mínimas não podem ser maiores que as horas máximas!')
+      return
+    }
 
     // O peso inicial é uma média ponderada dos inputs do usuário
     const initialWeight = Math.round(
@@ -78,7 +93,7 @@ function App() {
 
     const subject = {
       id: Date.now(),
-      name: newSubject.name,
+      name: newSubject.name.trim(),
       initialWeight: initialWeight, // Peso original do usuário
       currentWeight: initialWeight, // Peso que será ajustado
       minHoursPerWeek: newSubject.minHoursPerWeek,
@@ -117,18 +132,35 @@ function App() {
       startDate: '',
       endDate: ''
     })
+
+    console.log(`✅ Matéria "${subject.name}" adicionada com sucesso!`)
   }
 
   // Função para remover matéria
   const removeSubject = (id) => {
-    setStudyData(prev => ({
-      ...prev,
-      subjects: prev.subjects.filter(subject => subject.id !== id)
-    }))
+    const subject = studyData.subjects.find(s => s.id === id)
+    if (subject && confirm(`Tem certeza que deseja remover a matéria "${subject.name}"? Esta ação não pode ser desfeita.`)) {
+      setStudyData(prev => ({
+        ...prev,
+        subjects: prev.subjects.filter(subject => subject.id !== id)
+      }))
+      console.log(`🗑️ Matéria "${subject.name}" removida`)
+    }
   }
 
   // Função para registrar horas estudadas e questões feitas
   const logStudyProgress = (subjectId, hours, questions, correct) => {
+    // Validação de entrada
+    if (hours < 0 || questions < 0 || correct < 0) {
+      alert('Os valores não podem ser negativos!')
+      return
+    }
+    
+    if (correct > questions) {
+      alert('O número de questões corretas não pode ser maior que o total de questões!')
+      return
+    }
+
     setStudyData(prev => ({
       ...prev,
       subjects: prev.subjects.map(subject =>
@@ -142,29 +174,29 @@ function App() {
           : subject
       )
     }))
+
+    // Feedback visual de sucesso
+    if (hours > 0 || questions > 0) {
+      const subjectName = studyData.subjects.find(s => s.id === subjectId)?.name || 'Matéria'
+      console.log(`✅ Progresso registrado para ${subjectName}: ${hours}h, ${questions} questões, ${correct} corretas`)
+    }
   }
 
   // Função para calcular progresso semanal
   const calculateWeeklyProgress = () => {
     const progress = {}
     let totalAchievedHours = 0
-    let totalTargetHours = 0
+    let totalTargetHours = Object.values(studyData.customSchedule).reduce((sum, daySchedule) => {
+      return sum + daySchedule.reduce((subSum, block) => subSum + (block.hours || 0), 0);
+    }, 0);
     let totalAchievedQuestions = 0
-    let totalTargetQuestions = 0
+    let totalTargetQuestions = studyData.subjects.reduce((sum, subject) => sum + (subject.questionsPerWeek || 0), 0);
     let totalAchievedCorrectQuestions = 0;
-
-    // Calculate target hours from custom schedule
-    let totalScheduledHours = 0;
-    Object.values(studyData.customSchedule).forEach(daySchedule => {
-      daySchedule.forEach(block => {
-        totalScheduledHours += block.hours;
-      });
-    });
 
     studyData.subjects.forEach(subject => {
       // Target hours for a subject are now based on the custom schedule
       const targetHours = Object.values(studyData.customSchedule).reduce((sum, daySchedule) => {
-        return sum + daySchedule.filter(block => block.subjectId === subject.id).reduce((subSum, block) => subSum + block.hours, 0);
+        return sum + daySchedule.filter(block => block.subjectId === subject.id).reduce((subSum, block) => subSum + (block.hours || 0), 0);
       }, 0);
 
       const studiedHours = subject.hoursStudied || 0
@@ -173,9 +205,7 @@ function App() {
       const correctQuestions = subject.questionsCorrect || 0;
 
       totalAchievedHours += studiedHours
-      totalTargetHours += targetHours
       totalAchievedQuestions += doneQuestions
-      totalTargetQuestions += targetQuestions
       totalAchievedCorrectQuestions += correctQuestions;
 
       progress[subject.id] = {
@@ -206,6 +236,10 @@ function App() {
 
   // Função para avançar para a próxima semana e reajustar pesos
   const advanceWeek = () => {
+    if (!confirm('Tem certeza que deseja avançar para a próxima semana? Isso irá resetar o progresso atual e reajustar os pesos das matérias.')) {
+      return
+    }
+
     const today = new Date();
     const nextWeek = new Date(today);
     nextWeek.setDate(today.getDate() + 7);
@@ -282,12 +316,38 @@ function App() {
       })
     }))
     setCurrentWeekNumber(prev => prev + 1)
+    console.log(`📅 Avançado para a semana ${currentWeekNumber + 1}`)
+  }
+
+  // Função para resetar progresso da semana atual
+  const resetWeekProgress = () => {
+    if (!confirm('Tem certeza que deseja resetar o progresso da semana atual? Esta ação não pode ser desfeita.')) {
+      return
+    }
+
+    setStudyData(prev => ({
+      ...prev,
+      subjects: prev.subjects.map(subject => ({
+        ...subject,
+        hoursStudied: 0,
+        questionsDone: 0,
+        questionsCorrect: 0
+      }))
+    }))
+    console.log('🔄 Progresso da semana resetado')
   }
 
   // Efeitos para recalcular quando dados mudam
   useEffect(() => {
     calculateWeeklyProgress()
   }, [studyData.subjects, studyData.customSchedule])
+
+  // Recalcular progresso quando weeklyProgress muda
+  useEffect(() => {
+    if (studyData.subjects.length > 0) {
+      calculateWeeklyProgress()
+    }
+  }, [studyData])
 
   const getWeightColor = (weight) => {
     if (weight <= 3) return 'bg-green-500' // Maior domínio
@@ -673,10 +733,16 @@ function App() {
                       <Progress value={weeklyProgress.overall?.correctQuestionsRate || 0} className="h-2" />
                     </div>
                     <Separator />
-                    <Button onClick={advanceWeek} className="w-full bg-blue-600 hover:bg-blue-700 text-white">
-                      <RotateCcw className="w-4 h-4 mr-2" />
-                      Avançar para Próxima Semana e Reajustar
-                    </Button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <Button onClick={resetWeekProgress} variant="outline" className="text-orange-600 border-orange-600 hover:bg-orange-50">
+                        <RotateCcw className="w-4 h-4 mr-2" />
+                        Resetar Semana
+                      </Button>
+                      <Button onClick={advanceWeek} className="bg-blue-600 hover:bg-blue-700 text-white">
+                        <RotateCcw className="w-4 h-4 mr-2" />
+                        Avançar Semana
+                      </Button>
+                    </div>
                   </CardContent>
                 </Card>
 
@@ -789,6 +855,26 @@ function App() {
                             />
                           </div>
                         </div>
+                        <Button 
+                          onClick={() => {
+                            const hoursInput = document.getElementById(`hours-${subject.id}`)
+                            const questionsInput = document.getElementById(`questions-${subject.id}`)
+                            const correctInput = document.getElementById(`correct-${subject.id}`)
+                            const hours = parseFloat(hoursInput.value) || 0
+                            const questions = parseInt(questionsInput.value) || 0
+                            const correct = parseInt(correctInput.value) || 0
+                            if (hours > 0 || questions > 0) {
+                              logStudyProgress(subject.id, hours, questions, correct)
+                              hoursInput.value = ''
+                              questionsInput.value = ''
+                              correctInput.value = ''
+                            }
+                          }}
+                          className="w-full mt-2"
+                          variant="outline"
+                        >
+                          Registrar Progresso
+                        </Button>
                       </CardContent>
                     </Card>
                   )
